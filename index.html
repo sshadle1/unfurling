@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#254638"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Unfurling</title><link rel="icon" href="fern192.png"><link rel="apple-touch-icon" href="fern180.png">
+<link rel="manifest" href="app.webmanifest"><link rel="stylesheet" href="style.css"></head><body>
+<section id="welcome"><img src="fern192.png" width="100" alt=""><h1>Unfurling</h1><p>Your private journal</p>
+<form id="login" hidden><button id="google" type="button" hidden>Continue with Google</button>
+<label>Email<input required type="email" id="email" autocomplete="username"></label>
+<label>Password<input required type="password" id="password" autocomplete="current-password"></label>
+<button class="primary">Sign in</button></form>
+<div id="setup" hidden><label>Choose Companion.json from your private setup folder<input id="file" type="file" accept=".json"></label></div>
+<p id="message" role="status">Opening…</p><button id="retry" hidden>Try again</button></section>
+<div id="tools" hidden><span id="notice" role="status"></span><button id="sync">Sync now</button><button id="download">Export</button><button id="logout">Sign out</button></div>
+<div id="conflict" hidden>Both devices changed the same entry. Export both copies before choosing which journal to keep.
+<button id="localFile">Export this device</button><button id="cloudFile">Export cloud</button>
+<button id="useLocal">Keep this device</button><button id="useCloud">Keep cloud</button></div>
+<div id="journal" hidden><header><small>A PERSONAL COMPANION · 2027</small><h1>The Year of Unfurling</h1><div id="intro"></div></header><nav id="nav"></nav><main id="main"></main><footer></footer></div>
+<script src="config.js"></script><script src="supabase.js"></script><script src="app.js"></script><script src="editor.js"></script><script src="sync.js"></script></body></html>
