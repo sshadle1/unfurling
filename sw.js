@@ -1,4 +1,4 @@
-const cacheName = 'unfurling-shell-4';
+const cacheName = 'unfurling-shell-5';
 const assets = [
   './',
   './index.html',
@@ -19,7 +19,7 @@ self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName)
   .then(c=>c.addAll([...paths].map(url=>new Request(url,{cache:'reload'}))))
   .then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys()
-  .then(keys=>Promise.all(keys.filter(k=>/^unfurling-shell-[123]$/.test(k)).map(k=>caches.delete(k))))
+  .then(keys=>Promise.all(keys.filter(k=>/^unfurling-shell-[1234]$/.test(k)).map(k=>caches.delete(k))))
   .then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
   if(e.request.method!=='GET'||!paths.has(e.request.url))return;

@@ -561,6 +561,13 @@ function renderHomeView() {
         </div>
       ` : ''}
     </div>
+
+    <div style="display:flex; justify-content:center; margin-top:20px;">
+      <button type="button" class="btn ghost sm" id="homeSettingsBtn">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings</span>
+      </button>
+    </div>
   `;
 }
 
@@ -1005,6 +1012,9 @@ function render() {
     const activeChip = main.querySelector('.month-chip.active');
     if (activeChip) activeChip.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   }
+  if ($('homeSettingsBtn')) {
+    $('homeSettingsBtn').onclick = () => openSettings();
+  }
 }
 
 function captureCurrentDay() {
@@ -1389,7 +1399,6 @@ function openSettings() {
   renderSettingsArchives();
   openModal('settingsModal');
 }
-$('openSettingsBtn').onclick = () => openSettings();
 $('closeSettingsModal').onclick = () => closeModal('settingsModal');
 $('settingsModal').onclick = e => { if (e.target === $('settingsModal')) closeModal('settingsModal'); };
 
@@ -1877,10 +1886,11 @@ let wizardState = {
   step: 1,          // 1 = Archive & Clean Slate, 2 = Customize Companion
   targetYear: 2028,
   keepIdeas: true,
-  draftProfile: null
+  draftProfile: null,
+  autoPrompted: false
 };
 
-function openNewYearWizard(mode = 'rollover', targetYear = activeYear + 1) {
+function openNewYearWizard(mode = 'rollover', targetYear = activeYear + 1, autoPrompted = false) {
   if (!$('settingsModal').hidden) closeModal('settingsModal');
   if (!$('yearEndModal').hidden) closeModal('yearEndModal');
   wizardState = {
@@ -1888,7 +1898,8 @@ function openNewYearWizard(mode = 'rollover', targetYear = activeYear + 1) {
     step: mode === 'edit' ? 2 : 1,
     targetYear: mode === 'edit' ? activeYear : targetYear,
     keepIdeas: true,
-    draftProfile: JSON.parse(JSON.stringify(profile))
+    draftProfile: JSON.parse(JSON.stringify(profile)),
+    autoPrompted
   };
   renderNewYearWizard();
   openModal('newYearModal');
@@ -2174,7 +2185,7 @@ function renderNewYearWizard() {
     };
   }
   if ($('wizCancelEditBtn')) {
-    $('wizCancelEditBtn').onclick = () => { applyThemePalette(profile.themePalette); closeModal('newYearModal'); };
+    $('wizCancelEditBtn').onclick = closeNewYearWizard;
   }
 
   $('wizFinishBtn').onclick = () => {
@@ -2233,6 +2244,9 @@ function renderNewYearWizard() {
     } else {
       profile = cloneJSON(draftProfile);
       saveProfile();
+      if (wizardState.autoPrompted || (new Date().getFullYear() === activeYear && new Date().getMonth() === 0 && new Date().getDate() === 1)) {
+        try { localStorage.setItem(`unfurling-newyear-done-${activeYear}`, '1'); } catch {}
+      }
       closeModal('newYearModal');
       render();
       showToast(`Updated your ${activeYear} companion.`);
@@ -2268,7 +2282,7 @@ function checkAnnualPrompts() {
     let done = false;
     try { done = localStorage.getItem(`unfurling-newyear-done-${activeYear}`) === '1'; } catch {}
     if (!done) {
-      setTimeout(() => openNewYearWizard('edit', activeYear), 600);
+      setTimeout(() => openNewYearWizard('edit', activeYear, true), 600);
     }
   }
 }
@@ -2293,11 +2307,14 @@ $('yearEndLaterBtn').onclick = () => closeModal('yearEndModal');
 $('yearEndDismissBtn').onclick = () => {
   try { localStorage.setItem(`unfurling-yearend-dismissed-${activeYear}`, '1'); } catch {}
   closeModal('yearEndModal');
-  showToast('You can still archive or save a PDF book anytime under Backup.');
+  showToast('You can still archive or save a PDF book anytime under Settings on the Home page.');
 };
 $('yearEndModal').onclick = e => { if (e.target === $('yearEndModal')) closeModal('yearEndModal'); };
 
 function closeNewYearWizard() {
+  if (wizardState.mode === 'edit' && wizardState.autoPrompted) {
+    try { localStorage.setItem(`unfurling-newyear-done-${wizardState.targetYear}`, '1'); } catch {}
+  }
   applyThemePalette(profile.themePalette);
   closeModal('newYearModal');
 }
