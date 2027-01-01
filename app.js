@@ -781,10 +781,6 @@ function renderReflectView() {
       </div>
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
         <span class="small muted" id="reflectCount">${filtered.length} of ${total} ${total === 1 ? 'day' : 'days'} shown</span>
-        <button type="button" class="btn sm" data-save-pdf="1">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-          Save PDF book
-        </button>
       </div>
     </div>
 
@@ -962,6 +958,8 @@ function renderThreadsView() {
   `;
 }
 
+let libraryEditing = false;
+
 function renderLibraryView() {
   return `
     <div style="margin-bottom:18px;">
@@ -971,14 +969,51 @@ function renderLibraryView() {
 
     <div class="library-grid">
       <div class="card">
-        <h3 style="margin-bottom:6px;">${activeYear} reading collection</h3>
-        <p class="small muted" style="margin-bottom:16px;">${esc(profile.prompts[13])}</p>
-        ${profile.books.map(([title, list], i) => `
-          <div class="book-group">
-            <h4><span style="width:8px; height:8px; border-radius:50%; background:${THREAD_COLORS[i % 5]};" aria-hidden="true"></span>${esc(title)}</h4>
-            <ul>${list.map(b => `<li>${esc(b)}</li>`).join('')}</ul>
+        <div class="library-card-head">
+          <div>
+            <h3 style="margin-bottom:4px;">${activeYear} reading collection</h3>
+            <p class="small muted" style="margin:0;">${esc(profile.prompts[13])}</p>
           </div>
-        `).join('')}
+          <button type="button" class="btn sm ${libraryEditing ? 'primary' : 'ghost'}" data-toggle-library-edit="1">${libraryEditing ? 'Done' : 'Edit list'}</button>
+        </div>
+
+        ${libraryEditing ? `
+          <div class="library-editor">
+            ${profile.books.map(([title, list], i) => `
+              <div class="book-group book-group-edit">
+                <div class="book-cat-edit-row">
+                  <span style="width:8px; height:8px; border-radius:50%; background:${THREAD_COLORS[i % 5]}; flex-shrink:0;" aria-hidden="true"></span>
+                  <input type="text" class="text-input book-cat-input" data-book-cat="${i}" value="${esc(title)}" placeholder="Category name" aria-label="Category ${i + 1} name">
+                  <button type="button" class="book-remove-btn" data-remove-book-cat="${i}" title="Remove category" aria-label="Remove ${esc(title)} category">&times;</button>
+                </div>
+                <div class="book-list-edit">
+                  ${list.map((b, j) => `
+                    <div class="book-item-edit-row">
+                      <input type="text" class="text-input book-item-input" data-book-cat="${i}" data-book-idx="${j}" value="${esc(b)}" placeholder="Book title — Author" aria-label="Book ${j + 1} in ${esc(title)}">
+                      <button type="button" class="book-remove-btn" data-remove-book-cat="${i}" data-remove-book-idx="${j}" title="Remove book" aria-label="Remove ${esc(b || 'book')}">&times;</button>
+                    </div>
+                  `).join('')}
+                </div>
+                <button type="button" class="btn sm ghost book-add-btn" data-add-book-cat="${i}">+ Add book</button>
+              </div>
+            `).join('')}
+            <div style="padding-top:10px; border-top:1px solid var(--surface-2); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+              <button type="button" class="btn sm" data-add-book-cat-group="1">+ Add category</button>
+              <span class="small muted">Changes auto-save &amp; sync.</span>
+            </div>
+          </div>
+        ` : `
+          <div style="margin-top:14px;">
+            ${profile.books.length ? profile.books.map(([title, list], i) => `
+              <div class="book-group">
+                <h4><span style="width:8px; height:8px; border-radius:50%; background:${THREAD_COLORS[i % 5]};" aria-hidden="true"></span>${esc(title)}</h4>
+                ${list.length
+                  ? `<ul>${list.map(b => `<li>${esc(b)}</li>`).join('')}</ul>`
+                  : `<p class="small muted" style="margin:0;">No books yet — tap Edit list to add one.</p>`}
+              </div>
+            `).join('') : `<p class="small muted" style="margin:0;">Your reading list is empty. Tap <strong>Edit list</strong> to add categories and books.</p>`}
+          </div>
+        `}
       </div>
 
       <div class="card">
@@ -1230,10 +1265,78 @@ document.addEventListener('click', e => {
   const pickThread = e.target.closest('[data-pick-thread]');
   if (pickThread) { selectedThread = Number(pickThread.dataset.pickThread); render(); return; }
 
-  if (e.target.closest('[data-save-pdf]')) { saveAsPdfBook(); return; }
 
   const openArchiveBtn = e.target.closest('[data-open-archive]');
   if (openArchiveBtn) { openArchiveModal(openArchiveBtn.dataset.openArchive); return; }
+
+  if (e.target.closest('[data-toggle-library-edit]')) {
+    if (libraryEditing) {
+      profile.books = profile.books.map(([cat, list]) => [cat.trim() || 'Untitled', list.map(b => b.trim()).filter(Boolean)]);
+      saveProfile();
+    }
+    libraryEditing = !libraryEditing;
+    render();
+    return;
+  }
+
+  const addBookBtn = e.target.closest('[data-add-book-cat]');
+  if (addBookBtn) {
+    const ci = Number(addBookBtn.dataset.addBookCat);
+    if (profile.books[ci]) {
+      profile.books[ci][1].push('');
+      saveProfile();
+      render();
+      const idx = profile.books[ci][1].length - 1;
+      const input = $('main').querySelector(`.book-item-input[data-book-cat="${ci}"][data-book-idx="${idx}"]`);
+      if (input) input.focus();
+    }
+    return;
+  }
+
+  if (e.target.closest('[data-add-book-cat-group]')) {
+    profile.books.push(['New category', ['']]);
+    saveProfile();
+    render();
+    const ci = profile.books.length - 1;
+    const input = $('main').querySelector(`.book-cat-input[data-book-cat="${ci}"]`);
+    if (input) { input.focus(); input.select(); }
+    return;
+  }
+
+  const removeBookBtn = e.target.closest('[data-remove-book-idx]');
+  if (removeBookBtn) {
+    const ci = Number(removeBookBtn.dataset.removeBookCat);
+    const bi = Number(removeBookBtn.dataset.removeBookIdx);
+    const prev = cloneJSON(profile.books);
+    const removed = profile.books[ci]?.[1]?.[bi];
+    if (profile.books[ci]) {
+      profile.books[ci][1].splice(bi, 1);
+      saveProfile();
+      render();
+      showToast(`Removed “${removed || 'book'}”.`, 'Undo', () => {
+        profile.books = prev;
+        saveProfile();
+        render();
+      });
+    }
+    return;
+  }
+
+  const removeCatBtn = e.target.closest('[data-remove-book-cat]');
+  if (removeCatBtn && !removeCatBtn.dataset.removeBookIdx) {
+    const ci = Number(removeCatBtn.dataset.removeBookCat);
+    const prev = cloneJSON(profile.books);
+    const catName = profile.books[ci]?.[0] || 'category';
+    profile.books.splice(ci, 1);
+    saveProfile();
+    render();
+    showToast(`Removed “${catName}”.`, 'Undo', () => {
+      profile.books = prev;
+      saveProfile();
+      render();
+    });
+    return;
+  }
 
   const editPhotoBtn = e.target.closest('[data-edit-photo-kind]');
   if (editPhotoBtn) {
@@ -1293,6 +1396,23 @@ document.addEventListener('input', e => {
     if (countEl) {
       const { total, filtered } = getFilteredReflectEntries();
       countEl.textContent = `${filtered.length} of ${total} ${total === 1 ? 'day' : 'days'} shown`;
+    }
+    return;
+  }
+  if (e.target.classList.contains('book-item-input')) {
+    const ci = Number(e.target.dataset.bookCat);
+    const bi = Number(e.target.dataset.bookIdx);
+    if (profile.books[ci]) {
+      profile.books[ci][1][bi] = e.target.value;
+      saveProfile();
+    }
+    return;
+  }
+  if (e.target.classList.contains('book-cat-input')) {
+    const ci = Number(e.target.dataset.bookCat);
+    if (profile.books[ci]) {
+      profile.books[ci][0] = e.target.value;
+      saveProfile();
     }
     return;
   }

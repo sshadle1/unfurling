@@ -1099,6 +1099,45 @@
   }
   .book-group ul { margin: 0; padding-left: 18px; color: var(--ink); }
   .book-group li { margin-bottom: 4px; font-size: 14.5px; }
+  .library-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .library-editor { margin-top: 14px; }
+  .book-group-edit {
+    padding: 12px;
+    border-radius: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+  }
+  .book-cat-edit-row,
+  .book-item-edit-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .book-cat-edit-row { margin-bottom: 8px; }
+  .book-cat-input { font-weight: 600; color: var(--forest); padding: 7px 10px; font-size: 14.5px; }
+  .book-list-edit { display: flex; flex-direction: column; gap: 6px; padding-left: 15px; }
+  .book-item-input { padding: 7px 10px; font-size: 14px; }
+  .book-remove-btn {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 19px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .book-remove-btn:hover { background: var(--surface-2); color: var(--ink); }
+  .book-add-btn { margin-top: 8px; margin-left: 15px; }
 
   /* ==================== MODAL & TOAST ==================== */
   .modal-backdrop {
