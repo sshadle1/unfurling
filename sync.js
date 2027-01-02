@@ -3,14 +3,24 @@
 
 let api, db, base, version = 0, revision = 0, dirty = false;
 let profileBase, profileVersion = 0, profileRevision = 0, profileDirty = false;
-let busy = false, other = null, timer = null, ready = false;
+let busy = false, other = null, timer = null, ready = false, retryAttempt = 0;
 
 function note(s, isSaving = false) {
   const txt = $('syncText');
   const pill = $('syncPill');
   const settingsNote = $('settingsSyncNote');
+  const lower = String(s || '').toLowerCase();
+  const isOffline = lower.includes('offline');
+  const isError = lower.includes('unavailable') || lower.includes('failed') || lower.includes('conflict');
+  const shortLabel = isSaving ? 'Sync…' : isError ? 'Check' : isOffline ? 'Offline' : lower.includes('synced') ? 'Synced' : '';
   if (txt) txt.textContent = s;
-  if (pill) pill.classList.toggle('saving', Boolean(isSaving));
+  if (pill) {
+    pill.classList.toggle('saving', Boolean(isSaving));
+    pill.classList.toggle('offline', !isSaving && isOffline);
+    pill.classList.toggle('error', !isSaving && isError);
+    pill.setAttribute('aria-label', `${s}. Click to sync now.`);
+    pill.setAttribute('data-short-state', shortLabel);
+  }
   if (settingsNote) settingsNote.textContent = s;
 }
 
@@ -23,12 +33,16 @@ const stable = x => JSON.stringify(x, (_, v) =>
 );
 const equal = (a, b) => stable(a) === stable(b);
 
+const KNOWN_WRITE_GROUPS = ['daily', 'monthly', 'thread', 'ideasByMonth', 'archives'];
+const KNOWN_WRITE_KEYS = new Set(['year', 'ideas', ...KNOWN_WRITE_GROUPS]);
+
 function merge(original, mine, theirs) {
   const out = {
     year: mine.year || theirs.year || original.year || 2027,
     daily: {},
     monthly: {},
     thread: {},
+    ideasByMonth: {},
     archives: {}
   };
   function choose(a, b, c) {
@@ -36,13 +50,11 @@ function merge(original, mine, theirs) {
     if (equal(a, c) || equal(b, c)) return b;
     throw Error('Conflict');
   }
-  if (mine.year !== theirs.year && !equal(mine,original) && !equal(theirs,original))
-    throw Error('Concurrent change during rollover');
   if (mine.year !== theirs.year) {
     out.year = choose(original.year, mine.year, theirs.year);
   }
   out.ideas = choose(original.ideas, mine.ideas, theirs.ideas);
-  for (const group of ['daily', 'monthly', 'thread', 'archives']) {
+  for (const group of KNOWN_WRITE_GROUPS) {
     const keys = new Set([original, mine, theirs].flatMap(o => Object.keys((o && o[group]) || {})));
     for (const key of keys) {
       const v = choose(
@@ -52,6 +64,13 @@ function merge(original, mine, theirs) {
       );
       if (v !== undefined) out[group][key] = v;
     }
+  }
+  // Preserve unrecognized top-level fields atomically via 3-way choose() (no recursive guessing)
+  const extraKeys = new Set([original, mine, theirs].flatMap(o => Object.keys(o || {})));
+  for (const key of extraKeys) {
+    if (KNOWN_WRITE_KEYS.has(key)) continue;
+    const v = choose(original?.[key], mine?.[key], theirs?.[key]);
+    if (v !== undefined) out[key] = v;
   }
   return out;
 }
@@ -131,11 +150,17 @@ function later() {
   timer = setTimeout(sync, 1200);
 }
 
-async function changedRow(name, current) {
-  const {data: meta,error}=await api.from('unfurling').select('version').eq('name',name).single();
-  if(error) throw error;
-  return meta.version===current ? null : readRow(name);
+function getRetryDelay(attempt) {
+  return Math.min(30000, 1200 * (2 ** attempt));
 }
+
+function scheduleRetry() {
+  clearTimeout(timer);
+  const delay = getRetryDelay(retryAttempt);
+  retryAttempt += 1;
+  timer = setTimeout(sync, delay);
+}
+
 async function readRow(name) {
   const { data: row, error } = await api.from('unfurling').select('version,body').eq('name', name).single();
   if (error) throw Error('Unable to read your private data. Check your connection, account and SQL setup.');
@@ -160,13 +185,41 @@ function redraw() {
   const isTextInput = t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && (t.type === 'search' || t.type === 'text')));
   const start = isTextInput ? t.selectionStart : null;
   const end = isTextInput ? t.selectionEnd : null;
-  if (activeYear !== Number(data.year)) {
-    activeYear=Number(data.year); selectedDay=getTodayISO();
-    selectedMonth=reflectCalMonth=calModalMonth=Number(selectedDay.slice(5,7))-1;
-    reflectFocusDay=null; page='Home';
+
+  // Preserve open <details> state (e.g. Earlier notes) and horizontal scroller offsets
+  const mainEl = $('main');
+  const openDetails = new Set();
+  if (mainEl) {
+    mainEl.querySelectorAll('details[open]').forEach((d, idx) => {
+      const key = d.id || d.className || `details-${idx}`;
+      openDetails.add(key);
+    });
   }
+  const scrollState = {};
+  if (mainEl) {
+    for (const sel of ['.month-scroller', '.lib-month-pills', '.thread-tabs']) {
+      const sc = mainEl.querySelector(sel);
+      if (sc && sc.scrollLeft > 0) scrollState[sel] = sc.scrollLeft;
+    }
+  }
+
+  activeYear = Number(data.year) || activeYear;
   applyThemePalette(profile.themePalette);
   render();
+
+  if (mainEl) {
+    if (openDetails.size) {
+      mainEl.querySelectorAll('details').forEach((d, idx) => {
+        const key = d.id || d.className || `details-${idx}`;
+        if (openDetails.has(key)) d.open = true;
+      });
+    }
+    for (const [sel, left] of Object.entries(scrollState)) {
+      const sc = mainEl.querySelector(sel);
+      if (sc) sc.scrollLeft = left;
+    }
+  }
+
   const nextEl = id ? $(id) : null;
   if (isTextInput && nextEl) {
     nextEl.focus({ preventScroll: true });
@@ -208,11 +261,11 @@ function mergeProfile(original, mine, theirs) {
 }
 
 async function syncProfileRow() {
-  const remote = await changedRow('companion',profileVersion);
-  if (remote && !remote.version) throw Error('Companion missing');
-  const remoteProfile = remote ? mergeWithDefaultProfile(remote.body) : null;
+  const remote = await readRow('companion');
+  if (!remote || !remote.version) return;
+  const remoteProfile = mergeWithDefaultProfile(remote.body);
 
-  if (remote && remote.version !== profileVersion) {
+  if (remote.version !== profileVersion) {
     if (!profileDirty) {
       const changed = !equal(remoteProfile, profile);
       profileBase = remoteProfile;
@@ -222,13 +275,6 @@ async function syncProfileRow() {
       if (changed) redraw();
     } else {
       const { merged, mergedConflict } = mergeProfile(profileBase, profile, remoteProfile);
-      if (mergedConflict) {
-        other={...remote,profileConflict:true,body:remoteProfile};
-        $('conflict').querySelector('span').textContent='Companion conflict. Export both profiles before choosing one. Your writing is separate.';
-        $('conflict').hidden=false;
-        window.scrollTo(0,0);
-        return;
-      }
       profileVersion = remote.version;
       profileBase = remoteProfile;
       profile = merged;
@@ -245,12 +291,13 @@ async function syncProfileRow() {
     const at = profileRevision;
     const snapshot = structuredClone(profile);
     const row = await writeRow('companion', profileVersion, snapshot);
-    if (!row) { later(); return; }
+    if (!row) { scheduleRetry(); return false; }
     profileVersion = row.version;
     profileBase = snapshot;
     profileDirty = profileRevision !== at;
     await persistProfile();
   }
+  return true;
 }
 
 async function sync() {
@@ -262,9 +309,9 @@ async function sync() {
   busy = true;
   try {
     // 1. Sync writing row
-    const remote = await changedRow('writing',version);
-    if (remote) {
-      valid(remote.body);
+    const remote = await readRow('writing');
+    valid(remote.body);
+    if (remote.version !== version) {
       let next;
       try {
         next = dirty ? merge(base, data, remote.body) : remote.body;
@@ -287,7 +334,7 @@ async function sync() {
       const at = revision;
       const snapshot = structuredClone(data);
       const row = await writeRow('writing', version, snapshot);
-      if (!row) { later(); return; }
+      if (!row) { scheduleRetry(); return; }
       version = row.version;
       base = snapshot;
       dirty = revision !== at;
@@ -295,9 +342,10 @@ async function sync() {
     }
 
     // 2. Sync companion row (theme, title, threads, monthly photos)
-    await syncProfileRow();
-    if(other){note('Companion conflict');return;}
+    const profileOk = await syncProfileRow();
+    if (!profileOk) return;
 
+    retryAttempt = 0;
     note(
       (dirty || profileDirty)
         ? 'Changes waiting to sync'
@@ -305,21 +353,19 @@ async function sync() {
     );
   } catch (err) {
     console.warn('Unfurling sync error:', err);
-    note('Sync unavailable · export a backup');
+    note('Sync unavailable · local copy safe');
   } finally {
     busy = false;
   }
 }
 
-function decide(local) {
-  if (!other || !confirm('This replaces the other copy. Have you exported both?')) return;
-  if(other.profileConflict){
-    profileBase=other.body;profileVersion=other.version;
-    if(!local){profile=structuredClone(profileBase);redraw()}
-    other=null;$('conflict').hidden=true;
-    $('conflict').querySelector('span').textContent='Writing conflict. Export both copies before choosing.';
-    syncSaveProfile();return;
-  }
+async function decide(local) {
+  if (!other) return;
+  const ok = await showConfirmModal('This replaces the other copy. Have you exported both?', {
+    title: 'Resolve sync conflict',
+    okLabel: local ? 'Keep this device' : 'Keep cloud'
+  });
+  if (!ok || !other) return;
   base = other.body;
   version = other.version;
   other = null;
@@ -331,7 +377,7 @@ function decide(local) {
   syncSave();
 }
 
-$('localFile').onclick = () => exportData(other?.profileConflict ? profile : data, 'This-Device');
+$('localFile').onclick = () => exportData(data, 'This-Device');
 $('cloudFile').onclick = () => exportData(other.body, 'Cloud');
 $('useLocal').onclick = () => decide(true);
 $('useCloud').onclick = () => decide(false);
@@ -341,17 +387,21 @@ $('retry').onclick = () => location.reload();
 
 $('logoutBtn').onclick = async () => {
   if (dirty || profileDirty || busy || other) {
-    alert('Wait until sync completes or resolve edits first.');
+    await showNoticeModal('Wait until sync completes or resolve edits first.', 'Cannot sign out yet');
     return;
   }
-  if (!confirm('Remove this device’s saved copy and sign out? Your synced journal stays in Supabase.')) return;
+  const ok = await showConfirmModal('Remove this device’s saved copy and sign out? Your synced journal stays in Supabase.', {
+    title: 'Sign out on this device',
+    okLabel: 'Sign out'
+  });
+  if (!ok) return;
   ready = false;
   $('journal').hidden = true;
   const { error } = await api.auth.signOut({ scope: 'local' });
   if (error) {
     ready = true;
     $('journal').hidden = false;
-    alert('Sign-out failed. Reconnect and try again.');
+    await showNoticeModal('Sign-out failed. Reconnect and try again.', 'Sign-out failed');
     return;
   }
   await store('', undefined, true);
@@ -361,7 +411,7 @@ $('logoutBtn').onclick = async () => {
 
 function start(pState, state) {
   data = valid(state.data);
-  base = valid(state.base);
+  base = state.base;
   version = state.version;
   dirty = Boolean(state.dirty);
 

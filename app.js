@@ -79,16 +79,66 @@ function checkProfile(p) {
   return mergeWithDefaultProfile(p);
 }
 
+const DARK_THEME_PALETTES = {
+  forest:     { bg: '#111a16', surface: '#18241e', surface2: '#203028', border: '#2e4439', borderStrong: '#436051', forest: '#4d8a6d', deep: '#e6f0ea', soft: '#1f3329', accent: '#d9a452', ink: '#e7efe9', muted: '#adc0b4' },
+  coastal:    { bg: '#10181b', surface: '#162227', surface2: '#1e2e35', border: '#2c424c', borderStrong: '#3e5c69', forest: '#4c8ca0', deep: '#e5f0f3', soft: '#1d3139', accent: '#ddb064', ink: '#e5eff2', muted: '#a9bcc3' },
+  terracotta: { bg: '#1a1412', surface: '#241c19', surface2: '#2f2521', border: '#463730', borderStrong: '#5e4b42', forest: '#b26e55', deep: '#f4ebe6', soft: '#352620', accent: '#d9a452', ink: '#f2e8e2', muted: '#c2b0a6' },
+  plum:       { bg: '#17131a', surface: '#211b25', surface2: '#2c2432', border: '#42364a', borderStrong: '#5a4a65', forest: '#9a7cb0', deep: '#efe9f4', soft: '#302538', accent: '#d9a452', ink: '#eee8f2', muted: '#b9acc2' },
+  meadow:     { bg: '#161811', surface: '#1f2218', surface2: '#292d20', border: '#3e4430', borderStrong: '#555d42', forest: '#8aa054', deep: '#eff2e6', soft: '#2b311e', accent: '#d9a452', ink: '#edf0e4', muted: '#b7bea6' }
+};
+
+function getAppearancePref() {
+  try {
+    const v = localStorage.getItem('unfurling-appearance');
+    if (v === 'light' || v === 'dark' || v === 'system') return v;
+  } catch {}
+  return 'system';
+}
+function isDarkResolved() {
+  const pref = getAppearancePref();
+  if (pref === 'dark') return true;
+  if (pref === 'light') return false;
+  return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+function setAppearancePref(pref) {
+  try { localStorage.setItem('unfurling-appearance', pref); } catch {}
+  applyThemePalette(profile.themePalette);
+  updateAppearanceButtons();
+}
+function updateAppearanceButtons() {
+  const pref = getAppearancePref();
+  document.querySelectorAll('[data-set-appearance]').forEach(btn => {
+    const active = btn.dataset.setAppearance === pref;
+    btn.classList.toggle('primary', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
 function applyThemePalette(key = profile.themePalette) {
-  const pal = THEME_PALETTES[key] || THEME_PALETTES.forest;
+  const dark = isDarkResolved();
+  const basePal = THEME_PALETTES[key] || THEME_PALETTES.forest;
+  const pal = dark ? (DARK_THEME_PALETTES[key] || DARK_THEME_PALETTES.forest) : basePal;
   const r = document.documentElement.style;
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   r.setProperty('--bg', pal.bg);
+  r.setProperty('--surface', dark ? pal.surface : '#fffdf8');
   r.setProperty('--surface-2', pal.surface2);
   r.setProperty('--border', pal.border);
+  r.setProperty('--border-strong', dark ? pal.borderStrong : '#adb9a5');
   r.setProperty('--forest', pal.forest);
   r.setProperty('--forest-deep', pal.deep);
   r.setProperty('--forest-soft', pal.soft);
   r.setProperty('--accent', pal.accent);
+  r.setProperty('--ink', dark ? pal.ink : '#1e3129');
+  r.setProperty('--muted', dark ? pal.muted : '#4b5e55');
+}
+if (window.matchMedia) {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', () => {
+      if (getAppearancePref() === 'system') applyThemePalette(profile.themePalette);
+    });
+  }
 }
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -96,7 +146,7 @@ const WEEKDAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','S
 const WEEKDAYS_SHORT = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const THREAD_COLORS = ['#2f5c4e','#466640','#48636d','#644b66','#9c6a27'];
 let profile = JSON.parse(JSON.stringify(DEFAULT_PROFILE));
-let data = { year: Math.max(2027, new Date().getFullYear()), daily: {}, monthly: {}, thread: {}, ideas: '', archives: {} };
+let data = { year: Math.max(2027, new Date().getFullYear()), daily: {}, monthly: {}, thread: {}, ideas: '', ideasByMonth: {}, archives: {} };
 let activeYear = Number(data.year) || 2027;
 function getTodayISO() {
   const now = new Date();
@@ -107,6 +157,7 @@ function getTodayISO() {
 let page = 'Home';             // Home | Daily | Reflect | Months | Threads | Library
 let selectedDay = getTodayISO();
 let selectedMonth = Number(selectedDay.slice(5, 7)) - 1;
+let libraryMonth = selectedMonth;
 let monthSubtab = 'overview';  // overview | threads | entries
 let selectedThread = 0;        // 0..4
 let reflectCalMonth = selectedMonth;
@@ -144,6 +195,16 @@ function valid(x) {
   for (const [k, v] of Object.entries(x.thread)) {
     if (!/^[0-4]$/.test(k) || typeof v !== 'string') throw Error('Invalid thread note');
   }
+  if (x.ideasByMonth === undefined || x.ideasByMonth === null) {
+    x.ideasByMonth = {};
+  } else if (typeof x.ideasByMonth !== 'object' || Array.isArray(x.ideasByMonth)) {
+    throw Error('Invalid monthly ideas');
+  } else {
+    for (const [k, v] of Object.entries(x.ideasByMonth)) {
+      if (!/^([0-9]|1[01])$/.test(k) || typeof v !== 'string') throw Error('Invalid monthly ideas entry');
+      if (!v.trim()) delete x.ideasByMonth[k];
+    }
+  }
   if (x.year === undefined || x.year === null || x.year === '') {
     const firstKey = Object.keys(x.daily)[0];
     x.year = firstKey ? Number(firstKey.slice(0, 4)) : 2027;
@@ -178,11 +239,17 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flushSaveNow();
 });
 
+let toastDuration = 3200;
+function scheduleToastDismiss() {
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, toastDuration);
+}
 function showToast(message, actionLabel, onAction) {
   const toast = $('toast');
   const msg = $('toastMsg');
   const btn = $('toastAction');
   msg.textContent = message;
+  toastDuration = actionLabel ? 6500 : 3200;
   if (actionLabel && onAction) {
     btn.textContent = actionLabel;
     btn.hidden = false;
@@ -196,9 +263,20 @@ function showToast(message, actionLabel, onAction) {
     btn.onclick = null;
   }
   toast.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.hidden = true; }, actionLabel ? 6500 : 3200);
+  scheduleToastDismiss();
 }
+(() => {
+  const toastEl = $('toast');
+  if (!toastEl) return;
+  const pause = () => clearTimeout(toastTimer);
+  const resume = () => { if (!toastEl.hidden) scheduleToastDismiss(); };
+  toastEl.addEventListener('mouseenter', pause);
+  toastEl.addEventListener('mouseleave', resume);
+  toastEl.addEventListener('focusin', pause);
+  toastEl.addEventListener('focusout', e => {
+    if (!toastEl.contains(e.relatedTarget)) resume();
+  });
+})();
 
 function parseISO(iso) {
   const [y, m, d] = iso.split('-').map(Number);
@@ -313,8 +391,74 @@ function renderNav() {
   $('footer').textContent = profile.footer;
 }
 
+let applyingHashRoute = false;
+function buildHashForState() {
+  if (page === 'Daily') return `#daily/${selectedDay}`;
+  if (page === 'Reflect') return '#reflect';
+  if (page === 'Months') return `#months/${selectedMonth}`;
+  if (page === 'Threads') return `#threads/${selectedThread}`;
+  if (page === 'Library') return `#library/${libraryMonth}`;
+  return '#home';
+}
+function syncHash(replace = false) {
+  if (applyingHashRoute) return;
+  const nextHash = buildHashForState();
+  if (location.hash === nextHash) return;
+  try {
+    if (replace) history.replaceState(null, '', nextHash);
+    else location.hash = nextHash;
+  } catch {}
+}
+function applyHashRoute(hashStr = location.hash) {
+  const raw = String(hashStr || '').replace(/^#\/?/, '').trim();
+  if (!raw) return false;
+  const [section, arg] = raw.split('/');
+  const key = (section || '').toLowerCase();
+  applyingHashRoute = true;
+  try {
+    if (key === 'home') { page = 'Home'; return true; }
+    if (key === 'reflect') { page = 'Reflect'; return true; }
+    if (key === 'daily') {
+      page = 'Daily';
+      if (arg && isValidISODate(arg) && arg.startsWith(`${activeYear}-`)) {
+        setSelectedDay(arg);
+      }
+      return true;
+    }
+    if (key === 'months') {
+      page = 'Months';
+      const m = Number(arg);
+      if (Number.isInteger(m) && m >= 0 && m <= 11) selectedMonth = m;
+      return true;
+    }
+    if (key === 'threads') {
+      page = 'Threads';
+      const t = Number(arg);
+      if (Number.isInteger(t) && t >= 0 && t <= 4) selectedThread = t;
+      return true;
+    }
+    if (key === 'library') {
+      page = 'Library';
+      const m = Number(arg);
+      if (Number.isInteger(m) && m >= 0 && m <= 11) libraryMonth = m;
+      return true;
+    }
+  } finally {
+    applyingHashRoute = false;
+  }
+  return false;
+}
+window.addEventListener('hashchange', () => {
+  if ($('journal').hidden) return;
+  if (applyHashRoute(location.hash)) {
+    render();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+});
+
 function go(p) {
   page = p;
+  syncHash(false);
   render();
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
@@ -434,7 +578,15 @@ function renderHomeView() {
   const latest = allLogged[0];
   const latestSnippet = latest ? (latest[1].reflection || latest[1].joy || latest[1].release) : '';
   const totalBooks = profile.books.reduce((sum, [, list]) => sum + list.length, 0);
-  const ideasSnippet = (data.ideas || '').trim().split('\n')[0];
+  const ideasMap = data.ideasByMonth || {};
+  const curMonthIdeas = (ideasMap[String(curMonthIdx)] || '').trim();
+  const fallbackMonthKey = Object.keys(ideasMap)
+    .filter(k => (ideasMap[k] || '').trim())
+    .sort((a, b) => Number(b) - Number(a))[0];
+  const rawIdeasPreview = curMonthIdeas
+    || (fallbackMonthKey !== undefined ? ideasMap[fallbackMonthKey].trim() : '')
+    || (data.ideas || '').trim();
+  const ideasSnippet = rawIdeasPreview.split('\n')[0];
 
   return `
     <div class="home-intro-strip">
@@ -958,9 +1110,14 @@ function renderThreadsView() {
   `;
 }
 
-let libraryEditing = false;
-
 function renderLibraryView() {
+  const ideasMap = data.ideasByMonth || {};
+  const curText = ideasMap[String(libraryMonth)] || '';
+  const hasCurText = Boolean(curText.trim());
+  const legacyText = data.ideas || '';
+  const hasLegacy = Boolean(legacyText.trim());
+  const monthTheme = profile.themes?.[libraryMonth] || '';
+
   return `
     <div style="margin-bottom:18px;">
       <h2>Reading &amp; ideas</h2>
@@ -969,59 +1126,61 @@ function renderLibraryView() {
 
     <div class="library-grid">
       <div class="card">
-        <div class="library-card-head">
-          <div>
-            <h3 style="margin-bottom:4px;">${activeYear} reading collection</h3>
-            <p class="small muted" style="margin:0;">${esc(profile.prompts[13])}</p>
+        <h3 style="margin-bottom:6px;">${activeYear} reading collection</h3>
+        <p class="small muted" style="margin-bottom:16px;">${esc(profile.prompts[13])}</p>
+        ${profile.books.map(([title, list], i) => `
+          <div class="book-group">
+            <h4><span style="width:8px; height:8px; border-radius:50%; background:${THREAD_COLORS[i % 5]};" aria-hidden="true"></span>${esc(title)}</h4>
+            <ul>${list.map(b => `<li>${esc(b)}</li>`).join('')}</ul>
           </div>
-          <button type="button" class="btn sm ${libraryEditing ? 'primary' : 'ghost'}" data-toggle-library-edit="1">${libraryEditing ? 'Done' : 'Edit list'}</button>
-        </div>
-
-        ${libraryEditing ? `
-          <div class="library-editor">
-            ${profile.books.map(([title, list], i) => `
-              <div class="book-group book-group-edit">
-                <div class="book-cat-edit-row">
-                  <span style="width:8px; height:8px; border-radius:50%; background:${THREAD_COLORS[i % 5]}; flex-shrink:0;" aria-hidden="true"></span>
-                  <input type="text" class="text-input book-cat-input" data-book-cat="${i}" value="${esc(title)}" placeholder="Category name" aria-label="Category ${i + 1} name">
-                  <button type="button" class="book-remove-btn" data-remove-book-cat="${i}" title="Remove category" aria-label="Remove ${esc(title)} category">&times;</button>
-                </div>
-                <div class="book-list-edit">
-                  ${list.map((b, j) => `
-                    <div class="book-item-edit-row">
-                      <input type="text" class="text-input book-item-input" data-book-cat="${i}" data-book-idx="${j}" value="${esc(b)}" placeholder="Book title — Author" aria-label="Book ${j + 1} in ${esc(title)}">
-                      <button type="button" class="book-remove-btn" data-remove-book-cat="${i}" data-remove-book-idx="${j}" title="Remove book" aria-label="Remove ${esc(b || 'book')}">&times;</button>
-                    </div>
-                  `).join('')}
-                </div>
-                <button type="button" class="btn sm ghost book-add-btn" data-add-book-cat="${i}">+ Add book</button>
-              </div>
-            `).join('')}
-            <div style="padding-top:10px; border-top:1px solid var(--surface-2); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
-              <button type="button" class="btn sm" data-add-book-cat-group="1">+ Add category</button>
-              <span class="small muted">Changes auto-save &amp; sync.</span>
-            </div>
-          </div>
-        ` : `
-          <div style="margin-top:14px;">
-            ${profile.books.length ? profile.books.map(([title, list], i) => `
-              <div class="book-group">
-                <h4><span style="width:8px; height:8px; border-radius:50%; background:${THREAD_COLORS[i % 5]};" aria-hidden="true"></span>${esc(title)}</h4>
-                ${list.length
-                  ? `<ul>${list.map(b => `<li>${esc(b)}</li>`).join('')}</ul>`
-                  : `<p class="small muted" style="margin:0;">No books yet — tap Edit list to add one.</p>`}
-              </div>
-            `).join('') : `<p class="small muted" style="margin:0;">Your reading list is empty. Tap <strong>Edit list</strong> to add categories and books.</p>`}
-          </div>
-        `}
+        `).join('')}
       </div>
 
       <div class="card">
-        <div class="prompt-block">
-          <label class="prompt-label" for="ideas">${esc(profile.prompts[9])}</label>
-          <textarea id="ideas" class="journal-input primary-prompt" style="min-height:320px;" placeholder="Keep favorite lines, poems, or quiet sparks here…">${esc(data.ideas)}</textarea>
+        <div class="lib-month-bar">
+          <button type="button" class="btn sm ghost lib-month-arrow" data-lib-shift="-1" aria-label="Previous month" ${libraryMonth === 0 ? 'disabled' : ''}>←</button>
+          <div class="lib-month-heading" aria-live="polite">
+            <div class="lib-month-title">${MONTHS[libraryMonth]} ${activeYear}</div>
+            ${monthTheme ? `<div class="lib-month-theme">${esc(monthTheme)}</div>` : ''}
+          </div>
+          <button type="button" class="btn sm ghost lib-month-arrow" data-lib-shift="1" aria-label="Next month" ${libraryMonth === 11 ? 'disabled' : ''}>→</button>
         </div>
-        <p class="small muted" style="margin:8px 0 0;">Auto-saves as you write.</p>
+
+        <div class="lib-month-pills" role="tablist" aria-label="Choose a month for quotes, poems, and ideas">
+          ${MONTHS.map((name, i) => {
+            const populated = Boolean((ideasMap[String(i)] || '').trim());
+            const active = i === libraryMonth;
+            return `
+              <button type="button" role="tab" aria-selected="${active}" class="lib-month-pill ${active ? 'active' : ''} ${populated ? 'has-notes' : ''}" data-lib-month="${i}" aria-label="${name}${populated ? ', has saved notes' : ', blank'}">
+                <span>${name.slice(0, 3)}</span>
+                <span class="lib-pill-dot" aria-hidden="true"></span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="prompt-block">
+          <label class="prompt-label" for="ideas">
+            <span>${esc(profile.prompts[9])}</span>
+            <span class="lib-status-badge ${hasCurText ? 'saved' : ''}" id="libIdeasStatus">${hasCurText ? 'Saved' : 'Blank'}</span>
+          </label>
+          <textarea id="ideas" class="journal-input primary-prompt" style="min-height:280px;" placeholder="Keep favorite lines, poems, or quiet sparks for ${MONTHS[libraryMonth]}…">${esc(curText)}</textarea>
+        </div>
+        <p class="small muted" style="margin:8px 0 0;">Auto-saves to ${MONTHS[libraryMonth]} as you write. Each new month starts blank.</p>
+
+        ${hasLegacy ? `
+          <details class="legacy-ideas-box">
+            <summary>
+              <span>Earlier notes (before monthly grouping)</span>
+              <span class="small muted">Edit or clear</span>
+            </summary>
+            <div class="legacy-ideas-body">
+              <label class="sr-only" for="legacyIdeas">Earlier notes</label>
+              <textarea id="legacyIdeas" class="journal-input" style="min-height:140px;" placeholder="Earlier quotes, poems, or ideas…">${esc(legacyText)}</textarea>
+              <p class="small muted" style="margin:8px 0 0;">Stored separately from monthly quotes so nothing is lost or duplicated. Erase all text here when you no longer need it.</p>
+            </div>
+          </details>
+        ` : ''}
       </div>
     </div>
   `;
@@ -1047,18 +1206,53 @@ function render() {
     const activeChip = main.querySelector('.month-chip.active');
     if (activeChip) activeChip.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   }
+  if (page === 'Library') {
+    const activeLibPill = main.querySelector('.lib-month-pill.active');
+    if (activeLibPill) activeLibPill.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }
   if ($('homeSettingsBtn')) {
     $('homeSettingsBtn').onclick = () => openSettings();
   }
 }
 
+let confirmResolver = null;
+function showConfirmModal(message, { title = 'Please confirm', okLabel = 'Confirm', cancelLabel = 'Cancel', showCancel = true } = {}) {
+  return new Promise(resolve => {
+    confirmResolver = resolve;
+    $('confirmModalTitle').textContent = title;
+    $('confirmModalBody').textContent = message;
+    $('confirmOkBtn').textContent = okLabel;
+    $('confirmCancelBtn').textContent = cancelLabel;
+    $('confirmCancelBtn').hidden = !showCancel;
+    openModal('confirmModal');
+  });
+}
+function showNoticeModal(message, title = 'Notice') {
+  return showConfirmModal(message, { title, okLabel: 'OK', showCancel: false });
+}
+function finishConfirm(result) {
+  const fn = confirmResolver;
+  confirmResolver = null;
+  closeModal('confirmModal');
+  if (fn) fn(result);
+}
+$('confirmOkBtn').onclick = () => finishConfirm(true);
+$('confirmCancelBtn').onclick = () => finishConfirm(false);
+$('confirmModal').onclick = e => { if (e.target === $('confirmModal')) finishConfirm(false); };
+
+function setSelectedDay(iso) {
+  selectedDay = iso;
+  selectedMonth = Number(iso.slice(5, 7)) - 1;
+  if (page === 'Daily') syncHash(true);
+}
+
 function captureCurrentDay() {
-  const entry = {
-    reflection: $('reflection').value,
-    joy: $('joy').value,
-    release: $('release').value,
-    tags: data.daily[selectedDay]?.tags ? [...data.daily[selectedDay].tags] : []
-  };
+  const prev = data.daily[selectedDay];
+  const entry = prev ? { ...cloneJSON(prev) } : {};
+  entry.reflection = $('reflection').value;
+  entry.joy = $('joy').value;
+  entry.release = $('release').value;
+  entry.tags = prev?.tags ? [...prev.tags] : [];
   if (hasDailyContent(entry)) {
     data.daily[selectedDay] = entry;
   } else {
@@ -1132,14 +1326,14 @@ document.addEventListener('click', e => {
 
   const setDayBtn = e.target.closest('[data-set-day]');
   if (setDayBtn) {
-    selectedDay = setDayBtn.dataset.setDay;
+    setSelectedDay(setDayBtn.dataset.setDay);
     render();
     return;
   }
 
   const editDayBtn = e.target.closest('[data-edit-day]');
   if (editDayBtn) {
-    selectedDay = editDayBtn.dataset.editDay;
+    setSelectedDay(editDayBtn.dataset.editDay);
     go('Daily');
     return;
   }
@@ -1180,9 +1374,9 @@ document.addEventListener('click', e => {
     return;
   }
 
-  if (e.target.closest('#jumpTodayBtn')) { selectedDay = getTodayISO(); render(); return; }
-  if (e.target.closest('#prevDayBtn')) { selectedDay = shiftDay(selectedDay, -1); render(); return; }
-  if (e.target.closest('#nextDayBtn')) { selectedDay = shiftDay(selectedDay, 1); render(); return; }
+  if (e.target.closest('#jumpTodayBtn')) { setSelectedDay(getTodayISO()); render(); return; }
+  if (e.target.closest('#prevDayBtn')) { setSelectedDay(shiftDay(selectedDay, -1)); render(); return; }
+  if (e.target.closest('#nextDayBtn')) { setSelectedDay(shiftDay(selectedDay, 1)); render(); return; }
 
   if (e.target.closest('#clearDayBtn')) {
     const dayKey = selectedDay;
@@ -1224,7 +1418,7 @@ document.addEventListener('click', e => {
   if (pickDay) {
     const iso = pickDay.dataset.pickDay;
     if (pickDay.dataset.calScope === 'modal') {
-      selectedDay = iso;
+      setSelectedDay(iso);
       closeModal('calModal');
       render();
     } else {
@@ -1254,7 +1448,17 @@ document.addEventListener('click', e => {
   }
 
   const pickMonth = e.target.closest('[data-pick-month]');
-  if (pickMonth) { selectedMonth = Number(pickMonth.dataset.pickMonth); render(); return; }
+  if (pickMonth) { selectedMonth = Number(pickMonth.dataset.pickMonth); syncHash(true); render(); return; }
+
+  const libMonthBtn = e.target.closest('[data-lib-month]');
+  if (libMonthBtn) { libraryMonth = Number(libMonthBtn.dataset.libMonth); syncHash(true); render(); return; }
+
+  const libShiftBtn = e.target.closest('[data-lib-shift]');
+  if (libShiftBtn) {
+    const nextM = Math.max(0, Math.min(11, libraryMonth + Number(libShiftBtn.dataset.libShift)));
+    if (nextM !== libraryMonth) { libraryMonth = nextM; syncHash(true); render(); }
+    return;
+  }
 
   const monthTab = e.target.closest('[data-month-tab]');
   if (monthTab) { monthSubtab = monthTab.dataset.monthTab; render(); return; }
@@ -1263,80 +1467,14 @@ document.addEventListener('click', e => {
   if (openMonth) { selectedMonth = Number(openMonth.dataset.openMonth); monthSubtab = 'threads'; go('Months'); return; }
 
   const pickThread = e.target.closest('[data-pick-thread]');
-  if (pickThread) { selectedThread = Number(pickThread.dataset.pickThread); render(); return; }
+  if (pickThread) { selectedThread = Number(pickThread.dataset.pickThread); syncHash(true); render(); return; }
+
+  const appearBtn = e.target.closest('[data-set-appearance]');
+  if (appearBtn) { setAppearancePref(appearBtn.dataset.setAppearance); return; }
 
 
   const openArchiveBtn = e.target.closest('[data-open-archive]');
   if (openArchiveBtn) { openArchiveModal(openArchiveBtn.dataset.openArchive); return; }
-
-  if (e.target.closest('[data-toggle-library-edit]')) {
-    if (libraryEditing) {
-      profile.books = profile.books.map(([cat, list]) => [cat.trim() || 'Untitled', list.map(b => b.trim()).filter(Boolean)]);
-      saveProfile();
-    }
-    libraryEditing = !libraryEditing;
-    render();
-    return;
-  }
-
-  const addBookBtn = e.target.closest('[data-add-book-cat]');
-  if (addBookBtn) {
-    const ci = Number(addBookBtn.dataset.addBookCat);
-    if (profile.books[ci]) {
-      profile.books[ci][1].push('');
-      saveProfile();
-      render();
-      const idx = profile.books[ci][1].length - 1;
-      const input = $('main').querySelector(`.book-item-input[data-book-cat="${ci}"][data-book-idx="${idx}"]`);
-      if (input) input.focus();
-    }
-    return;
-  }
-
-  if (e.target.closest('[data-add-book-cat-group]')) {
-    profile.books.push(['New category', ['']]);
-    saveProfile();
-    render();
-    const ci = profile.books.length - 1;
-    const input = $('main').querySelector(`.book-cat-input[data-book-cat="${ci}"]`);
-    if (input) { input.focus(); input.select(); }
-    return;
-  }
-
-  const removeBookBtn = e.target.closest('[data-remove-book-idx]');
-  if (removeBookBtn) {
-    const ci = Number(removeBookBtn.dataset.removeBookCat);
-    const bi = Number(removeBookBtn.dataset.removeBookIdx);
-    const prev = cloneJSON(profile.books);
-    const removed = profile.books[ci]?.[1]?.[bi];
-    if (profile.books[ci]) {
-      profile.books[ci][1].splice(bi, 1);
-      saveProfile();
-      render();
-      showToast(`Removed “${removed || 'book'}”.`, 'Undo', () => {
-        profile.books = prev;
-        saveProfile();
-        render();
-      });
-    }
-    return;
-  }
-
-  const removeCatBtn = e.target.closest('[data-remove-book-cat]');
-  if (removeCatBtn && !removeCatBtn.dataset.removeBookIdx) {
-    const ci = Number(removeCatBtn.dataset.removeBookCat);
-    const prev = cloneJSON(profile.books);
-    const catName = profile.books[ci]?.[0] || 'category';
-    profile.books.splice(ci, 1);
-    saveProfile();
-    render();
-    showToast(`Removed “${catName}”.`, 'Undo', () => {
-      profile.books = prev;
-      saveProfile();
-      render();
-    });
-    return;
-  }
 
   const editPhotoBtn = e.target.closest('[data-edit-photo-kind]');
   if (editPhotoBtn) {
@@ -1399,30 +1537,41 @@ document.addEventListener('input', e => {
     }
     return;
   }
-  if (e.target.classList.contains('book-item-input')) {
-    const ci = Number(e.target.dataset.bookCat);
-    const bi = Number(e.target.dataset.bookIdx);
-    if (profile.books[ci]) {
-      profile.books[ci][1][bi] = e.target.value;
-      saveProfile();
-    }
-    return;
-  }
-  if (e.target.classList.contains('book-cat-input')) {
-    const ci = Number(e.target.dataset.bookCat);
-    if (profile.books[ci]) {
-      profile.books[ci][0] = e.target.value;
-      saveProfile();
-    }
-    return;
-  }
   if (!e.target.matches('textarea.journal-input')) return;
   autoGrow(e.target);
 
   if (page === 'Daily') captureCurrentDay();
   if (page === 'Months') captureCurrentMonth();
   if (page === 'Threads') { data.thread[String(selectedThread)] = $('threadnotes').value; save(); }
-  if (page === 'Library') { data.ideas = $('ideas').value; save(); }
+  if (page === 'Library') {
+    if (e.target.id === 'ideas') {
+      if (!data.ideasByMonth || typeof data.ideasByMonth !== 'object' || Array.isArray(data.ideasByMonth)) {
+        data.ideasByMonth = {};
+      }
+      const key = String(libraryMonth);
+      const val = e.target.value;
+      const hasText = Boolean(val.trim());
+      if (hasText) {
+        data.ideasByMonth[key] = val;
+      } else {
+        delete data.ideasByMonth[key];
+      }
+      const statusEl = $('libIdeasStatus');
+      if (statusEl) {
+        statusEl.textContent = hasText ? 'Saved' : 'Blank';
+        statusEl.classList.toggle('saved', hasText);
+      }
+      const pillEl = document.querySelector(`.lib-month-pill[data-lib-month="${libraryMonth}"]`);
+      if (pillEl) {
+        pillEl.classList.toggle('has-notes', hasText);
+        pillEl.setAttribute('aria-label', `${MONTHS[libraryMonth]}${hasText ? ', has saved notes' : ', blank'}`);
+      }
+      save();
+    } else if (e.target.id === 'legacyIdeas') {
+      data.ideas = e.target.value;
+      save();
+    }
+  }
 });
 
 document.addEventListener('change', e => {
@@ -1438,6 +1587,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && modalStack.length > 0) {
     const topId = modalStack[modalStack.length - 1].id;
     if (topId === 'newYearModal') closeNewYearWizard();
+    else if (topId === 'confirmModal') finishConfirm(false);
     else closeModal(topId);
     return;
   }
@@ -1461,9 +1611,32 @@ document.addEventListener('keydown', e => {
     const nextIso = shiftDay(selectedDay, e.key === 'ArrowLeft' ? -1 : 1);
     if (nextIso !== selectedDay) {
       e.preventDefault();
-      selectedDay = nextIso;
-      selectedMonth = Number(selectedDay.slice(5, 7)) - 1;
+      setSelectedDay(nextIso);
       render();
+    }
+    return;
+  }
+  // Arrow-key navigation inside role="tablist" widgets (Months, subtabs, Threads, Library month pills)
+  if (modalStack.length === 0 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    const tab = e.target.closest?.('[role="tab"]');
+    const tablist = tab?.closest('[role="tablist"]');
+    if (!tab || !tablist) return;
+    const tabs = [...tablist.querySelectorAll('[role="tab"]:not([disabled])')];
+    const idx = tabs.indexOf(tab);
+    if (idx === -1 || tabs.length < 2) return;
+    e.preventDefault();
+    let nextIdx = idx;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    const targetTab = tabs[nextIdx];
+    const attrs = ['data-pick-month', 'data-month-tab', 'data-pick-thread', 'data-lib-month'];
+    const selector = attrs.map(a => targetTab.hasAttribute(a) ? `[${a}="${targetTab.getAttribute(a)}"]` : '').find(Boolean);
+    targetTab.click();
+    if (selector) {
+      const nextRendered = document.querySelector(selector);
+      if (nextRendered) nextRendered.focus();
     }
   }
 });
@@ -1484,8 +1657,7 @@ $('main').addEventListener('touchend', e => {
   if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.8) {
     const nextIso = shiftDay(selectedDay, dx < 0 ? 1 : -1);
     if (nextIso !== selectedDay) {
-      selectedDay = nextIso;
-      selectedMonth = Number(selectedDay.slice(5, 7)) - 1;
+      setSelectedDay(nextIso);
       render();
     }
   }
@@ -1517,6 +1689,7 @@ function renderSettingsArchives() {
 }
 function openSettings() {
   renderSettingsArchives();
+  updateAppearanceButtons();
   openModal('settingsModal');
 }
 $('closeSettingsModal').onclick = () => closeModal('settingsModal');
@@ -1536,15 +1709,16 @@ $('exportBtn').onclick = () => exportData();
 $('restoreInput').onchange = async e => {
   try {
     const imported = valid(JSON.parse(await e.target.files[0].text()));
-    if(!confirm('Replace your writing and archives on all synced devices? Export first.')) return;
     const prev = JSON.parse(JSON.stringify(data));
     const prevYear = activeYear;
     const prevDay = selectedDay;
     const prevMonth = selectedMonth;
+    const prevLibraryMonth = libraryMonth;
     data = imported;
     activeYear = Number(data.year) || 2027;
     selectedDay = getTodayISO();
     selectedMonth = Number(selectedDay.slice(5, 7)) - 1;
+    libraryMonth = selectedMonth;
     reflectCalMonth = selectedMonth;
     calModalMonth = selectedMonth;
     save();
@@ -1555,6 +1729,7 @@ $('restoreInput').onchange = async e => {
       activeYear = prevYear;
       selectedDay = prevDay;
       selectedMonth = prevMonth;
+      libraryMonth = prevLibraryMonth;
       reflectCalMonth = prevMonth;
       calModalMonth = prevMonth;
       save();
@@ -1572,7 +1747,6 @@ $('companionInput').onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
     const p = checkProfile(JSON.parse(await file.text()));
-    if(!confirm('Replace your companion settings, photos and prompts?')) return;
     profile = p;
     saveProfile();
     $('companionStatus').textContent = 'Loaded your photos & prompts!';
@@ -1591,8 +1765,12 @@ function hasAnyYearContent(dObj = data) {
   const hasDaily = Object.values(dObj.daily || {}).some(hasDailyContent);
   const hasMonthly = Object.values(dObj.monthly || {}).some(hasMonthlyContent);
   const hasThread = Object.values(dObj.thread || {}).some(v => v && v.trim());
-  return hasDaily || hasMonthly || hasThread;
+  const hasLegacyIdeas = Boolean(dObj.ideas && dObj.ideas.trim());
+  const hasMonthlyIdeas = Object.values(dObj.ideasByMonth || {}).some(v => v && v.trim());
+  return hasDaily || hasMonthly || hasThread || hasLegacyIdeas || hasMonthlyIdeas;
 }
+
+const KNOWN_ARCHIVE_SKIP_KEYS = new Set(['year', 'daily', 'monthly', 'thread', 'ideas', 'ideasByMonth', 'archives']);
 
 function archiveYearSnapshot(yearToArchive = activeYear, profileSnapshot = profile) {
   const key = String(yearToArchive);
@@ -1602,15 +1780,23 @@ function archiveYearSnapshot(yearToArchive = activeYear, profileSnapshot = profi
   delete leanProfile.cover;
   delete leanProfile.photos;
   delete leanProfile.monthPhotos;
-  data.archives[key] = {
+  const snapshot = {
     year: yearToArchive,
     archivedAt: new Date().toISOString(),
     profileSnapshot: leanProfile,
     daily: cloneJSON(data.daily || {}),
     monthly: cloneJSON(data.monthly || {}),
     thread: cloneJSON(data.thread || {}),
-    ideas: data.ideas || ''
+    ideas: data.ideas || '',
+    ideasByMonth: cloneJSON(data.ideasByMonth || {})
   };
+  // Archive unknown top-level fields by default; rollover does not carry them into the new year
+  for (const [dk, dv] of Object.entries(data)) {
+    if (!KNOWN_ARCHIVE_SKIP_KEYS.has(dk) && dv !== undefined) {
+      snapshot[dk] = cloneJSON(dv);
+    }
+  }
+  data.archives[key] = snapshot;
   save();
   return data.archives[key];
 }
@@ -1638,7 +1824,11 @@ function buildPrintBook(archiveYearKey = null) {
   const threadNotes = srcProfile.threads
     .map((t, i) => ({ t, text: ((srcData.thread || {})[String(i)] || '').trim() }))
     .filter(x => x.text);
-  const hasIdeas = Boolean(srcData.ideas && srcData.ideas.trim());
+  const monthlyIdeasEntries = Object.entries(srcData.ideasByMonth || {})
+    .filter(([, txt]) => txt && txt.trim())
+    .sort((a, b) => Number(a[0]) - Number(b[0]));
+  const legacyIdeasText = (srcData.ideas || '').trim();
+  const hasIdeas = monthlyIdeasEntries.length > 0 || Boolean(legacyIdeasText);
 
   const savedOn = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
   const coverSrc = safeImgUrl(srcProfile.cover) ? srcProfile.cover : (safeImgUrl(profile.cover) ? profile.cover : '');
@@ -1811,9 +2001,21 @@ function buildPrintBook(archiveYearKey = null) {
           </div>
           <h2>Quotes, Poems &amp; Ideas</h2>
         </div>
-        <div class="pb-box">
-          <p class="pb-text">${esc(srcData.ideas)}</p>
-        </div>
+        ${monthlyIdeasEntries.map(([mKey, txt]) => {
+          const mIdx = Number(mKey);
+          return `
+            <div class="pb-box">
+              <div class="pb-label">${MONTHS[mIdx] || `Month ${mIdx + 1}`} ${yr}</div>
+              <p class="pb-text">${esc(txt)}</p>
+            </div>
+          `;
+        }).join('')}
+        ${legacyIdeasText ? `
+          <div class="pb-box">
+            <div class="pb-label">${monthlyIdeasEntries.length ? 'Earlier Notes' : 'Notebook'}</div>
+            <p class="pb-text">${esc(legacyIdeasText)}</p>
+          </div>
+        ` : ''}
       </section>
     `;
   }
@@ -1853,14 +2055,18 @@ function openArchiveModal(yearKey) {
   const threadNotes = Object.entries(ar.thread || {})
     .filter(([, txt]) => txt && txt.trim())
     .sort((a, b) => Number(a[0]) - Number(b[0]));
+  const monthlyIdeasEntries = Object.entries(ar.ideasByMonth || {})
+    .filter(([, txt]) => txt && txt.trim())
+    .sort((a, b) => Number(a[0]) - Number(b[0]));
   const ideasText = (ar.ideas || '').trim();
+  const hasAnyIdeas = monthlyIdeasEntries.length > 0 || Boolean(ideasText);
 
   const summaryParts = [
     `${days.length} ${days.length === 1 ? 'daily entry' : 'daily entries'}`,
     `${months.length} ${months.length === 1 ? 'monthly page' : 'monthly pages'}`
   ];
   if (threadNotes.length) summaryParts.push(`${threadNotes.length} ${threadNotes.length === 1 ? 'thread note' : 'thread notes'}`);
-  if (ideasText) summaryParts.push('ideas notebook');
+  if (hasAnyIdeas) summaryParts.push('ideas notebook');
 
   const monthsHtml = months.length ? `
     <h4 style="margin:14px 0 8px; font-size:15px; color:var(--forest-deep);">Monthly pages</h4>
@@ -1901,11 +2107,27 @@ function openArchiveModal(yearKey) {
     }).join('')}
   ` : '';
 
-  const ideasHtml = ideasText ? `
+  const ideasHtml = hasAnyIdeas ? `
     <h4 style="margin:14px 0 8px; font-size:15px; color:var(--forest-deep);">Quotes, poems &amp; ideas</h4>
-    <article class="entry-card" style="padding:14px 16px;">
-      <p style="margin:0; white-space:pre-wrap; overflow-wrap:anywhere;">${esc(ideasText)}</p>
-    </article>
+    ${monthlyIdeasEntries.map(([mKey, txt]) => {
+      const mIdx = Number(mKey);
+      return `
+        <article class="entry-card" style="padding:14px 16px;">
+          <div class="entry-section" style="margin:0;">
+            <div class="entry-section-label">${MONTHS[mIdx] || `Month ${mIdx + 1}`} ${esc(yearKey)}</div>
+            <p>${esc(txt)}</p>
+          </div>
+        </article>
+      `;
+    }).join('')}
+    ${ideasText ? `
+      <article class="entry-card" style="padding:14px 16px;">
+        <div class="entry-section" style="margin:0;">
+          ${monthlyIdeasEntries.length ? '<div class="entry-section-label">Earlier notes</div>' : ''}
+          <p>${esc(ideasText)}</p>
+        </div>
+      </article>
+    ` : ''}
   ` : '';
 
   const daysHtml = days.length ? `
@@ -2060,7 +2282,7 @@ function renderNewYearWizard() {
 
       <label style="display:flex; align-items:center; gap:8px; font-size:14px; margin-bottom:18px; cursor:pointer;">
         <input type="checkbox" id="wizKeepIdeas" ${wizardState.keepIdeas ? 'checked' : ''}>
-        <span>Carry over my Reading &amp; Ideas notebook into ${targetYear}</span>
+        <span>Carry over my Earlier notes notebook into ${targetYear} (monthly quotes always start blank)</span>
       </label>
 
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding-top:12px; border-top:1px solid var(--surface-2);">
@@ -2316,6 +2538,7 @@ function renderNewYearWizard() {
       const prevYear = activeYear;
       const prevDay = selectedDay;
       const prevMonth = selectedMonth;
+      const prevLibraryMonth = libraryMonth;
       const prevReflectCalMonth = reflectCalMonth;
       const prevCalModalMonth = calModalMonth;
       const prevSnapshot = cloneJSON(data);
@@ -2333,10 +2556,12 @@ function renderNewYearWizard() {
         monthly: {},
         thread: {},
         ideas: preservedIdeas,
+        ideasByMonth: {},
         archives: preservedArchives
       };
       selectedDay = `${activeYear}-01-01`;
       selectedMonth = 0;
+      libraryMonth = 0;
       reflectCalMonth = 0;
       calModalMonth = 0;
       reflectFocusDay = null;
@@ -2354,6 +2579,7 @@ function renderNewYearWizard() {
         activeYear = prevYear;
         selectedDay = prevDay;
         selectedMonth = prevMonth;
+        libraryMonth = prevLibraryMonth;
         reflectCalMonth = prevReflectCalMonth;
         calModalMonth = prevCalModalMonth;
         try { localStorage.removeItem(`unfurling-newyear-done-${rolledYear}`); } catch {}
@@ -2491,13 +2717,14 @@ function display(p) {
   activeYear = Number(data.year) || Math.max(2027, new Date().getFullYear());
   selectedDay = getTodayISO();
   selectedMonth = Number(selectedDay.slice(5, 7)) - 1;
+  libraryMonth = selectedMonth;
   reflectCalMonth = selectedMonth;
   calModalMonth = selectedMonth;
+  applyHashRoute(location.hash);
+  syncHash(true);
   applyThemePalette(profile.themePalette);
   $('welcome').hidden = true;
   $('journal').hidden = false;
   render();
   checkAnnualPrompts();
 }
-
-$('exportProfileBtn').onclick = () => exportData(profile,'Companion');
